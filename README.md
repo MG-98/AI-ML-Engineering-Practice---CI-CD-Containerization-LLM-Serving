@@ -1,15 +1,21 @@
-# Huawei AI/ML Engineer — Interview Preparation
+# MLOps Practice: CI, Containerized Training and LLM Serving
 
-Hands-on projects built to prepare for the **AI/ML Engineer (Leased Labor, 18-months)** technical screen at Huawei's Heisenberg Research Center (Automotive Engineering Lab / Safety Team), Munich.
+[![Basic ML Code CI](https://github.com/MG-98/AI-ML-Engineering-Practice---CI-CD-Containerization-LLM-Serving/actions/workflows/ci-pipeline.yml/badge.svg)](https://github.com/MG-98/AI-ML-Engineering-Practice---CI-CD-Containerization-LLM-Serving/actions/workflows/ci-pipeline.yml)
 
-The role focuses on building and operating AI/ML pipelines rather than pure research — so this repo demonstrates practical MLOps skills called out in the job description: end-to-end pipeline setup, training automation, containerization, CI/CD, and deploying open-source models for benchmarking.
+Three small, self-contained projects covering the engineering around a model rather than the model itself: automated testing with CI, a reproducible containerized training job, and a containerized REST API serving an open-source LLM.
+
+| Project | What it shows | Verified result |
+|---|---|---|
+| [CI](#1-ci--github-actions-for-ml-code) | GitHub Actions: lint + test on every change | ✅ Workflow passing |
+| [containerized-ml-training](#2-containerized-ml-training--dockerized-training-job) | Parameterized, stateless Docker training job | ✅ Test accuracy **1.00** on Iris |
+| [containerized-LLM-Inference-API](#3-containerized-llm-inference-api--serving-an-open-source-llm) | Ollama + Flask/gunicorn `/chat` API in one container | ✅ Serves `smollm2:135m`, input validation |
 
 ## Repository structure
 
 ```
 .
 ├── .github/workflows/
-│   └── ci-pipeline.yml              # GitHub Actions: lint + test on every push
+│   └── ci-pipeline.yml              # GitHub Actions: lint + test on every push to CI/
 ├── CI/
 │   ├── train.py                     # Trains a LogisticRegression classifier on Iris data
 │   ├── test_script.py               # pytest sanity test for the training function
@@ -28,26 +34,31 @@ The role focuses on building and operating AI/ML pipelines rather than pure rese
     └── requirements.txt
 ```
 
-## Projects
+## 1. CI — GitHub Actions for ML code
 
-### 1. CI — GitHub Actions for ML Code
-A small, focused project built specifically to get hands-on with **GitHub Actions**, mapped to the job's "CI/CD environments... build/deploy process automation" requirement. The ML code itself (a `LogisticRegression` classifier) is intentionally simple — the point of this project is the pipeline around it, not the model.
+The model (a `LogisticRegression` classifier) is deliberately simple: the point is the pipeline around it.
 
-- `train.py` loads data, splits train/test, and fits the model.
+- `train.py` loads the data, splits train/test and fits the model.
 - `test_script.py` is a `pytest` smoke test that fails the build if training raises an exception.
-- `.github/workflows/ci-pipeline.yml` defines the actual GitHub Actions workflow: it triggers on every push to `main` that touches `CI/**`, checks out the repo, sets up Python 3.9, installs dependencies, lints with `flake8`, and runs the test suite — all in a hosted `ubuntu-latest` runner.
+- `.github/workflows/ci-pipeline.yml` runs on every push to `main` that touches `CI/**`: it checks out the repo, sets up Python, installs the dependencies, lints with `flake8` (syntax errors and undefined names fail the build) and runs the tests on a hosted `ubuntu-latest` runner.
 
-This demonstrates the core GitHub Actions concepts: triggers (`on: push`, path filters), jobs and steps, using marketplace actions (`actions/checkout`, `actions/setup-python`), and gating a build on lint + test results.
+**Run the checks locally:**
+```bash
+cd CI
+pip install -r requirements.txt
+flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+pytest
+```
 
+## 2. containerized-ml-training — Dockerized training job
 
-### 2. containerized-ml-training — Dockerized Training Job
-Demonstrates packaging a training script as a portable, parameterized container — directly relevant to "set up and maintain end-to-end AI pipelines" and "automate the AI engineering lifecycle."
+A training script packaged as a portable, parameterized container.
 
-- Trains a `LogisticRegression` classifier on the Iris dataset.
-- Fully CLI-driven (`--input-dir`, `--output-dir`, `--C`) so it can be scheduled or orchestrated without code changes.
-- Data and model artifacts are passed in/out via mounted volumes, keeping the image itself stateless and reusable.
+- Trains a `LogisticRegression` classifier on the Iris dataset and reports test accuracy.
+- Fully CLI-driven (`--input-dir`, `--output-dir`, `--C`), so it can be scheduled or orchestrated without code changes.
+- Data and model artifacts go in and out through mounted volumes, so the image itself stays stateless and reusable.
 
-**Build & run:**
+**Build and run:**
 ```bash
 cd containerized-ml-training
 docker build -t iris-trainer .
@@ -57,14 +68,22 @@ docker run --rm \
   iris-trainer --input-dir /app/data --output-dir /app/output --C 1.0
 ```
 
-### 3. containerized-LLM-Inference-API — Serving an Open-Source LLM
-Directly maps to "deploy open-source models and conduct benchmarks" and "experience in deploying AI models using LLM related model."
+**Output:**
+```
+Loading data from: /app/data
+Data loaded successfully.
+Training Logistic Regression model with C=1.0...
+Model accuracy on test set: 1.0000
+Model saved to: /app/output/iris_model.joblib
+```
+
+## 3. containerized-LLM-Inference-API — Serving an open-source LLM
 
 - Runs [Ollama](https://ollama.com) inside the container to serve a small open-source model (`smollm2:135m`).
 - Exposes a Flask + gunicorn REST API with a single `POST /chat` endpoint.
-- `start.sh` orchestrates the full boot sequence: start the Ollama server, wait until it's ready, pull the model if not cached, then launch the API.
+- `start.sh` orchestrates the boot sequence: start the Ollama server, wait until it is ready, pull the model if it is not cached, then launch the API.
 
-**Build & run:**
+**Build and run:**
 ```bash
 cd containerized-LLM-Inference-API
 docker build -t llm-inference-api .
@@ -75,8 +94,19 @@ docker run --rm -p 5000:5000 llm-inference-api
 ```bash
 curl -X POST http://localhost:5000/chat \
   -H "Content-Type: application/json" \
-  -d '{"prompt": "Explain what a Docker ENTRYPOINT does."}'
+  -d '{"prompt": "What is machine learning? Answer in one sentence."}'
 ```
+```json
+{"response": "Machine learning is an exciting area of computer science that uses artificial intelligence (AI) and data to create algorithms that enable computers to learn from data without being explicitly programmed."}
+```
+
+A request without a prompt is rejected:
+```bash
+curl -X POST http://localhost:5000/chat -H "Content-Type: application/json" -d '{}'
+# {"error": "Missing 'prompt'"}
+```
+
+> `smollm2:135m` is chosen to keep the image small and fast on a CPU. It is a 135M-parameter model, so its answers are short and can be inaccurate: swap `MODEL` in `app.py` and `start.sh` for a larger Ollama model when answer quality matters.
 
 ## Tech stack
 
